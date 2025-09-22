@@ -1,0 +1,124 @@
+{
+  "azure": {
+    "subscription_id": "YOUR_AZURE_SUBSCRIPTION_ID",
+    "resource_group": "YOUR_RESOURCE_GROUP",
+    "function_app_name": "YOUR_FUNCTION_APP_NAME",
+    "storage_account_name": "YOUR_STORAGE_ACCOUNT_NAME",
+    "application_insights_key": "YOUR_APPLICATION_INSIGHTS_KEY",
+    "log_analytics": {
+      "workspace_id": "YOUR_LOG_ANALYTICS_WORKSPACE_ID",
+      "workspace_name": "YOUR_LOG_ANALYTICS_WORKSPACE_NAME"
+    }
+  },
+  "loganalytics": {
+    "workspace_id": "YOUR_LOG_ANALYTICS_WORKSPACE_ID",
+    "query_timespan_minutes": 5,
+    "domain_controller_filters": {
+      "computer_name_patterns": ["DC", "DomainController"],
+      "event_ids": [4625, 4648, 4771, 4776, 1102, 4719, 4720, 4724, 4738, 4781],
+      "minimum_event_count": 3
+    },
+    "authentication": {
+      "method": "managed_identity",
+      "tenant_id": "YOUR_AZURE_TENANT_ID"
+    }
+  },
+  "servicenow": {
+    "instance_url": "https://your-instance.service-now.com",
+    "username": "YOUR_SERVICENOW_USERNAME",
+    "password": "YOUR_SERVICENOW_PASSWORD",
+    "api_version": "v1",
+    "table_incident": "incident",
+    "table_alert": "em_alert",
+    "assignment_group": "IT Operations",
+    "caller_id": "log.analytics.system"
+  },
+  "notification_settings": {
+    "default_priority": "3",
+    "default_category": "Security",
+    "assignment_group": "IT Operations",
+    "auto_resolve_enabled": false,
+    "escalation_timeout_minutes": 60,
+    "duplicate_detection_window_hours": 24
+  },
+  "alert_mapping": {
+    "severity_mapping": {
+      "critical": "1",
+      "high": "2", 
+      "medium": "3",
+      "low": "4",
+      "info": "5"
+    },
+    "category_mapping": {
+      "security": "Security",
+      "security-audit": "Security",
+      "authentication": "Security",
+      "account-management": "Security",
+      "network": "Network",
+      "application": "Software",
+      "infrastructure": "Hardware"
+    },
+    "event_id_mapping": {
+      "4625": {
+        "description": "Failed logon attempts",
+        "severity": "high",
+        "category": "authentication"
+      },
+      "4648": {
+        "description": "Logon with explicit credentials",
+        "severity": "medium",
+        "category": "authentication"
+      },
+      "4771": {
+        "description": "Kerberos pre-authentication failed",
+        "severity": "high",
+        "category": "authentication"
+      },
+      "4776": {
+        "description": "Domain controller credential validation",
+        "severity": "medium",
+        "category": "authentication"
+      },
+      "1102": {
+        "description": "Audit log was cleared",
+        "severity": "critical",
+        "category": "security-audit"
+      },
+      "4719": {
+        "description": "System audit policy changed",
+        "severity": "critical",
+        "category": "security-audit"
+      },
+      "4720": {
+        "description": "User account created",
+        "severity": "medium",
+        "category": "account-management"
+      },
+      "4724": {
+        "description": "Password reset attempt",
+        "severity": "medium",
+        "category": "account-management"
+      },
+      "4738": {
+        "description": "User account changed",
+        "severity": "low",
+        "category": "account-management"
+      },
+      "4781": {
+        "description": "Account name changed",
+        "severity": "low",
+        "category": "account-management"
+      }
+    }
+  },
+  "logging": {
+    "level": "INFO",
+    "format": "json",
+    "enable_azure_insights": true
+  },
+  "performance": {
+    "max_events_per_execution": 100,
+    "max_concurrent_incidents": 10,
+    "timeout_seconds": 300
+  }
+}
