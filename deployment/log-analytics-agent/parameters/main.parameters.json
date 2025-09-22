@@ -1,0 +1,39 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "workspaceName": {
+      "value": "dc-monitoring-loganalytics"
+    },
+    "location": {
+      "value": "East US"
+    },
+    "workspaceSku": {
+      "value": "PerGB2018"
+    },
+    "retentionInDays": {
+      "value": 90
+    },
+    "dataCollectionRuleName": {
+      "value": "dc-security-events-dcr"
+    },
+    "domainControllers": {
+      "value": [
+        "DC01-PROD",
+        "DC02-PROD"
+      ]
+    },
+    "domainControllerResourceGroup": {
+      "value": "rg-domain-controllers-prod"
+    },
+    "tags": {
+      "value": {
+        "Environment": "Production",
+        "Project": "Domain Controller Monitoring",
+        "Owner": "IT Operations",
+        "CostCenter": "IT-SEC-001",
+        "Purpose": "Security Event Collection"
+      }
+    }
+  }
+}
