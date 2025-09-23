@@ -74,12 +74,12 @@ func azure functionapp publish <function-app-name> --python
 - **Azure Resources**: Managed Identity with role-based access control
 
 ### Event Processing Logic
-The system uses a sophisticated KQL query to:
-- Monitor domain controllers (Computer contains "DC" or "DomainController")
-- Track critical Event IDs (4625, 4648, 4771, 4776, 1102, 4719, 4720, 4724, 4738, 4781)
-- Apply intelligent filtering (only alerts on 3+ repeated events)
-- Categorize by severity (critical, high, medium, low)
-- Correlate events by computer, event type, and timeframe
+The system uses a simplified KQL query focused on critical domain controller availability:
+- **NTDS Service Monitoring**: Detects when NTDS service stops or encounters issues (Event IDs 7034, 7036)
+- **Agent Heartbeat Monitoring**: Alerts when DC agents haven't reported in 5+ minutes (Custom Event ID 9999)
+- **Smart DC Detection**: Identifies domain controllers by computer name patterns ("DC", "DomainController", "domain")
+- **Critical Priority**: All availability issues are marked as critical severity
+- **Focused Alerting**: Eliminates noise from normal authentication activities
 
 ### ServiceNow Integration Pattern
 - **Deduplication**: Uses correlation_id to prevent duplicate incidents
@@ -123,7 +123,9 @@ SERVICENOW_CALLER_ID="log.analytics.system"
 4. Deduplication and update logic
 
 ### Extensibility Points
-- **New Event Types**: Add to KQL query in `_build_domain_controller_query()`
+- **Additional Services**: Add DNS, KDC, or other critical service monitoring to KQL query in `_build_domain_controller_query()`
+- **DC Detection Logic**: Modify DCComputers query to match your naming conventions
+- **Custom Timespan**: Adjust query timespan for different monitoring intervals
 - **Additional Data Sources**: Create new handlers following LogAnalyticsQueryHandler pattern
 - **Custom ServiceNow Fields**: Extend incident_data in `_create_incident()`
 - **Alert Processing**: Modify `process_event()` for custom enrichment
@@ -132,10 +134,11 @@ SERVICENOW_CALLER_ID="log.analytics.system"
 
 ### KQL Query Construction
 The domain controller monitoring query in `query_handler.py` is the core of the system. It:
-- Uses summarization to reduce noise
-- Applies intelligent thresholds (EventCount >= 3)
-- Categorizes events by security impact
-- Limits results to prevent function timeout
+- Uses two critical monitoring scenarios: NTDS service status and agent heartbeat
+- Identifies domain controllers through naming patterns and heartbeat data
+- Creates custom Event ID 9999 for agent connectivity issues
+- Focuses on availability rather than security events
+- Limits results to 50 to prevent function timeout
 
 ### ServiceNow Deduplication Logic
 The `_find_existing_incident()` method prevents duplicate tickets by:
@@ -151,7 +154,8 @@ Timer trigger in `function.json` uses cron expression "0 */5 * * * *" (every 5 m
 
 ## Performance Considerations
 
-- **Query Limits**: KQL query limited to 100 results to prevent timeout
+- **Query Limits**: KQL query limited to 50 results to prevent timeout
+- **Simplified Logic**: Two focused scenarios reduce query complexity and execution time
 - **Concurrent Processing**: ServiceNow API calls limited to prevent rate limiting
 - **Function Timeout**: 5-minute timeout configured in host.json
 - **Event Batching**: Processes events individually with continue-on-error pattern

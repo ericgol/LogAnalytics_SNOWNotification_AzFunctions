@@ -104,47 +104,66 @@ class LogAnalyticsQueryHandler:
             raise
     
     def _build_domain_controller_query(self) -> str:
-        """Build KQL query for domain controller events requiring attention."""
+        """Build KQL query for basic domain controller availability monitoring."""
         
-        # KQL query to find critical domain controller events
-        query = """
-        // Domain Controller Security Events
-        SecurityEvent
-        | where Computer contains "DC" or Computer contains "DomainController"
-        | where EventID in (
-            4625,  // Failed logon
-            4648,  // Logon with explicit credentials
-            4771,  // Kerberos pre-authentication failed
-            4776,  // Domain controller attempted to validate credentials
-            1102,  // Audit log was cleared
-            4719,  // System audit policy was changed
-            4720,  // User account was created
-            4724,  // Password reset attempt
-            4738,  // User account was changed
-            4781   // Account name was changed
-        )
-        | where TimeGenerated >= ago(5m)
-        | extend Severity = case(
-            EventID in (1102, 4719), "critical",
-            EventID in (4625, 4771), "high", 
-            EventID in (4648, 4776), "medium",
-            "low"
-        )
-        | extend AlertCategory = case(
-            EventID in (1102, 4719), "security-audit",
-            EventID in (4625, 4771, 4648), "authentication",
-            EventID in (4720, 4724, 4738, 4781), "account-management",
-            "security-general"
-        )
-        | summarize EventCount = count(), 
+        # Simplified KQL query focusing on critical DC availability issues
+        query = f"""
+        // Union of two critical DC monitoring scenarios
+        let DCComputers = (
+            Heartbeat
+            | where Computer contains "DC" or Computer contains "DomainController" 
+                or Computer contains "dc" or Computer contains "domain"
+            | distinct Computer
+        );
+        
+        // Scenario 1: NTDS Service Status - Check if NTDS service is stopped
+        let NTDSServiceIssues = (
+            Event
+            | where Computer in (DCComputers)
+            | where EventLog == "System" 
+            | where Source == "Service Control Manager"
+            | where EventID in (7034, 7036)  // Service terminated unexpectedly or state change
+            | where ParameterXml contains "NTDS" or RenderedDescription contains "NTDS"
+            | where TimeGenerated >= ago({self.query_timespan}m)
+            | extend Severity = "critical"
+            | extend AlertCategory = "service-availability"
+            | extend IssueType = "NTDS Service Issue"
+            | extend Description = strcat("NTDS Service issue detected: ", RenderedDescription)
+            | project TimeGenerated, Computer, EventID, Severity, AlertCategory, IssueType, Description
+        );
+        
+        // Scenario 2: Agent Heartbeat - Check if agents haven't reported in 5+ minutes
+        let AgentHeartbeatIssues = (
+            DCComputers
+            | join kind=leftouter (
+                Heartbeat
+                | where TimeGenerated >= ago({self.query_timespan}m)
+                | summarize LastHeartbeat = max(TimeGenerated) by Computer
+            ) on Computer
+            | where isnull(LastHeartbeat) or LastHeartbeat < ago({self.query_timespan}m)
+            | extend TimeGenerated = now()
+            | extend EventID = 9999  // Custom event ID for missing heartbeat
+            | extend Severity = "critical"
+            | extend AlertCategory = "agent-connectivity"
+            | extend IssueType = "Agent Offline"
+            | extend Description = case(
+                isnull(LastHeartbeat), strcat("Domain Controller agent has not reported any heartbeat in the last ", {self.query_timespan}, " minutes"),
+                strcat("Domain Controller agent last seen: ", LastHeartbeat, " (over ", {self.query_timespan}, " minutes ago)")
+            )
+            | project TimeGenerated, Computer, EventID, Severity, AlertCategory, IssueType, Description
+        );
+        
+        // Union both scenarios and format for processing
+        NTDSServiceIssues
+        | union AgentHeartbeatIssues
+        | summarize EventCount = count(),
                    FirstSeen = min(TimeGenerated),
                    LastSeen = max(TimeGenerated),
-                   Accounts = make_set(Account),
-                   SourceIPs = make_set(IpAddress)
-            by Computer, EventID, Severity, AlertCategory
-        | where EventCount >= 3  // Only alert on repeated events
-        | order by LastSeen desc
-        | limit 100
+                   Description = any(Description)
+            by Computer, EventID, Severity, AlertCategory, IssueType
+        | extend AlertType = strcat(IssueType, " on ", Computer)
+        | order by Severity desc, LastSeen desc
+        | limit 50
         """
         
         return query.strip()
@@ -163,58 +182,66 @@ class LogAnalyticsQueryHandler:
         # Generate unique alert ID
         alert_id = f"loganalytics_{event.get('Computer', 'unknown')}_{event.get('EventID', 'unknown')}_{event.get('FirstSeen', datetime.now().isoformat())}"
         
+        # Use IssueType and AlertType for better titles
+        issue_type = event.get('IssueType', 'Unknown Issue')
+        alert_type = event.get('AlertType', f"{issue_type} on {event.get('Computer', 'Unknown')}")
+        
         return {
             'id': alert_id,
-            'title': f"Domain Controller Alert: Event {event.get('EventID', 'Unknown')} on {event.get('Computer', 'Unknown')}",
+            'title': f"Domain Controller: {alert_type}",
             'description': self._build_event_description(event),
-            'severity': event.get('Severity', 'medium'),
+            'severity': event.get('Severity', 'critical'),
             'timestamp': event.get('FirstSeen', datetime.now().isoformat()),
             'computer': event.get('Computer', 'Unknown'),
             'event_id': event.get('EventID', 'Unknown'),
             'event_count': event.get('EventCount', 0),
             'first_seen': event.get('FirstSeen'),
             'last_seen': event.get('LastSeen'),
-            'accounts': event.get('Accounts', []),
-            'source_ips': event.get('SourceIPs', []),
-            'category': event.get('AlertCategory', 'security'),
+            'issue_type': issue_type,
+            'alert_type': alert_type,
+            'category': event.get('AlertCategory', 'availability'),
             'source_data': event
         }
     
     def _build_event_description(self, event: Dict[str, Any]) -> str:
         """Build detailed description from Log Analytics event."""
         
-        event_descriptions = {
-            4625: "Failed logon attempts detected",
-            4648: "Logon with explicit credentials detected", 
-            4771: "Kerberos pre-authentication failed",
-            4776: "Domain controller credential validation attempts",
-            1102: "CRITICAL: Audit log was cleared",
-            4719: "CRITICAL: System audit policy was changed",
-            4720: "User account was created",
-            4724: "Password reset attempt detected",
-            4738: "User account was changed",
-            4781: "Account name was changed"
-        }
-        
-        event_id = event.get('EventID', 'Unknown')
-        base_description = event_descriptions.get(int(event_id) if str(event_id).isdigit() else 0, f"Event {event_id} detected")
+        # Use the Description field from KQL query if available, otherwise build one
+        if event.get('Description'):
+            base_description = event.get('Description')
+        else:
+            # Fallback for specific event types
+            event_id = event.get('EventID', 'Unknown')
+            issue_type = event.get('IssueType', 'Unknown')
+            
+            if str(event_id) == '9999':
+                base_description = f"Domain Controller agent connectivity issue: {issue_type}"
+            elif 'NTDS' in str(issue_type):
+                base_description = f"NTDS Service availability issue detected"
+            else:
+                base_description = f"{issue_type} detected on domain controller"
         
         description_parts = [
-            f"Event Description: {base_description}",
-            f"Computer: {event.get('Computer', 'Unknown')}",
-            f"Event Count: {event.get('EventCount', 0)} occurrences",
-            f"Time Range: {event.get('FirstSeen', 'Unknown')} to {event.get('LastSeen', 'Unknown')}"
+            f"Issue: {base_description}",
+            f"Domain Controller: {event.get('Computer', 'Unknown')}",
+            f"Issue Type: {event.get('IssueType', 'Unknown')}",
+            f"Severity: {event.get('Severity', 'Critical').upper()}"
         ]
         
-        # Add account information if available
-        if event.get('Accounts') and len(event.get('Accounts', [])) > 0:
-            accounts = ", ".join(event.get('Accounts', [])[:5])  # Limit to 5 accounts
-            description_parts.append(f"Affected Accounts: {accounts}")
+        # Add timing information
+        if event.get('FirstSeen') and event.get('LastSeen'):
+            if event.get('FirstSeen') == event.get('LastSeen'):
+                description_parts.append(f"Detected At: {event.get('FirstSeen')}")
+            else:
+                description_parts.append(f"Time Range: {event.get('FirstSeen')} to {event.get('LastSeen')}")
         
-        # Add source IP information if available
-        if event.get('SourceIPs') and len(event.get('SourceIPs', [])) > 0:
-            ips = ", ".join(event.get('SourceIPs', [])[:5])  # Limit to 5 IPs
-            description_parts.append(f"Source IPs: {ips}")
+        # Add event count if relevant
+        if event.get('EventCount', 0) > 1:
+            description_parts.append(f"Occurrences: {event.get('EventCount')} times")
+        
+        # Add category information
+        category = event.get('AlertCategory', 'availability')
+        description_parts.append(f"Category: {category.replace('-', ' ').title()}")
         
         return "\\n".join(description_parts)
     
@@ -242,16 +269,20 @@ class LogAnalyticsQueryHandler:
         return alert
     
     def _calculate_urgency(self, alert: Dict[str, Any]) -> str:
-        """Calculate urgency based on severity and other factors."""
+        """Calculate urgency based on severity and issue type."""
         
-        severity = alert.get('severity', 'medium')
-        event_count = alert.get('event_count', 0)
-        event_id = alert.get('event_id', 'Unknown')
+        severity = alert.get('severity', 'critical')
+        issue_type = alert.get('issue_type', '')
+        event_id = str(alert.get('event_id', 'Unknown'))
         
-        # Critical security events always high urgency
-        if severity == 'critical' or event_id in ['1102', '4719']:
-            return 'high'
-        elif severity == 'high' or event_count > 10:
+        # Domain controller availability issues are always high urgency
+        if severity == 'critical':
+            # NTDS service issues and agent offline are critical for domain operations
+            if 'NTDS' in issue_type or 'Agent Offline' in issue_type or event_id == '9999':
+                return 'high'
+            else:
+                return 'high'  # All critical DC issues are high urgency
+        elif severity == 'high':
             return 'medium'
         else:
             return 'low'
